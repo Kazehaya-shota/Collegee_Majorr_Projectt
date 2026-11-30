@@ -34,6 +34,18 @@ export async function consumeAiRequest(userId: string, action: AiAction) {
     }
     throw error;
   }
+
+  // A new Clerk user may generate their first course before any other feature has
+  // created the matching application profile. The rate-limit row references that
+  // profile, so establish it before asking Supabase to record the AI request.
+  const { error: profileError } = await supabase
+    .from('profiles')
+    .upsert({ clerk_user_id: userId }, { onConflict: 'clerk_user_id' });
+  if (profileError) {
+    console.error('AI request profile setup failed', { code: profileError.code, message: profileError.message });
+    throw new AiRateLimitSetupError('Varen could not prepare your learner profile for this AI request. Please try again.');
+  }
+
   const { data, error } = await supabase.rpc('consume_ai_request', {
     p_user_id: userId,
     p_action: action,
