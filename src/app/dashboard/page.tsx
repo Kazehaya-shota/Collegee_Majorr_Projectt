@@ -2,7 +2,6 @@ import Link from 'next/link';
 import { UserButton } from '@clerk/nextjs';
 import { auth, currentUser } from '@clerk/nextjs/server';
 import { redirect } from 'next/navigation';
-import { Suspense } from 'react';
 import { ProductSwitcher } from '@/components/product-switcher';
 import { StudySprintGame } from '@/components/study-sprint-game';
 import { GlobalLeaderboard } from '@/components/global-leaderboard';
@@ -44,13 +43,6 @@ const sidebarGroups = [
 
 function courseInitial(title: string) {
   return title.trim().slice(0, 1).toUpperCase() || '✦';
-}
-
-function LeaderboardFallback() {
-  return <article className="app-leaderboard-card app-leaderboard-loading" aria-busy="true" aria-label="Loading global leaderboard">
-    <header><div><p>GLOBAL LEADERBOARD</p><h2>Learning leaders.</h2></div><span>LOADING</span></header>
-    <div className="leaderboard-loading-lines"><i /><i /><i /></div>
-  </article>;
 }
 
 export default async function DashboardPage() {
@@ -138,7 +130,7 @@ export default async function DashboardPage() {
         </section>
         <section className="app-dashboard-workbench">
           <article className="app-start-card"><div className="app-card-icon">✦</div><div><p>YOUR NEXT MOVE</p><h2>Build a path that<br />fits your <em>life.</em></h2><span>Use AI to shape a course from a goal, your notes, a public page, or a YouTube video.</span><Link href="/dashboard/course-generator">Open AI Course Generation <b>→</b></Link></div></article>
-          <Suspense fallback={<LeaderboardFallback />}><GlobalLeaderboard currentUserId={userId} /></Suspense>
+          <GlobalLeaderboard key={userId} />
         </section>
         <section className="app-recent-courses">
           <header><div><p className="eyebrow dark"><span>YOUR LIBRARY</span> RECENT PATHS</p><h2>Keep your momentum.</h2></div><Link href="/learning-path">Open Learning Path →</Link></header>

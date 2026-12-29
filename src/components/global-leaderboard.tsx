@@ -1,88 +1,77 @@
-import { clerkClient } from '@clerk/nextjs/server';
-import { unstable_cache } from 'next/cache';
-import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+'use client';
 
-type LeaderboardRow = {
-  user_id: string;
-  total_xp: number;
-  level: number;
-};
+import { useEffect, useState } from 'react';
 
-type LeaderboardEntry = LeaderboardRow & {
-  name: string;
-};
+type Entry = { rank: number; name: string; level: number; xp: number; isMe: boolean };
+const REFRESH_MS = 10_000;
 
-function learnerName(person: { firstName: string | null; lastName: string | null; username: string | null }) {
-  const firstName = person.firstName?.trim();
-  const lastInitial = person.lastName?.trim().slice(0, 1);
+export function GlobalLeaderboard() {
+  const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [failed, setFailed] = useState(false);
 
-  if (firstName) return `${firstName}${lastInitial ? ` ${lastInitial}.` : ''}`;
-  return person.username?.trim() || 'Varen learner';
-}
+  useEffect(() => {
+    let active = true;
+    let pending: AbortController | undefined;
 
-function initial(name: string) {
-  return name.trim().slice(0, 1).toUpperCase() || 'C';
-}
-
-// The same ranking is shown to everyone, so avoid repeating the Supabase and
-// Clerk lookups for every dashboard visit. A short cache keeps XP feeling live.
-const getLeaderboard = unstable_cache(async (): Promise<LeaderboardEntry[]> => {
-  const supabase = createSupabaseAdminClient();
-  const { data, error } = await supabase
-    .from('learner_stats')
-    .select('user_id, total_xp, level')
-    .gt('total_xp', 0)
-    .order('total_xp', { ascending: false })
-    .limit(6);
-
-  if (error) throw error;
-
-  const rows = (data ?? []) as LeaderboardRow[];
-  const clerk = await clerkClient();
-  const names = await Promise.all(rows.map(async (row) => {
-    try {
-      const person = await clerk.users.getUser(row.user_id);
-      return [row.user_id, learnerName(person)] as const;
-    } catch {
-      return [row.user_id, 'Varen learner'] as const;
+    async function refresh() {
+      if (document.hidden || pending) return;
+      pending = new AbortController();
+      const controller = pending;
+      const timeout = window.setTimeout(() => controller.abort(), 9_000);
+      try {
+        const response = await fetch('/api/leaderboard', { cache: 'no-store', signal: controller.signal });
+        if (!response.ok) throw new Error('Leaderboard unavailable');
+        const data = await response.json();
+        if (!Array.isArray(data.entries)) throw new Error('Invalid leaderboard');
+        if (active) {
+          setEntries(data.entries);
+          setFailed(false);
+        }
+      } catch {
+        if (active) setFailed(true);
+      } finally {
+        window.clearTimeout(timeout);
+        pending = undefined;
+      }
     }
-  }));
-  const nameByUserId = new Map(names);
-  return rows.map((row) => ({ ...row, name: nameByUserId.get(row.user_id) || 'Varen learner' }));
-}, ['varen-global-leaderboard'], { revalidate: 60 });
 
-export async function GlobalLeaderboard({ currentUserId }: { currentUserId: string }) {
-  let leaderboard: LeaderboardEntry[] = [];
+    void refresh();
+    const timer = window.setInterval(refresh, REFRESH_MS);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      active = false;
+      pending?.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
 
-  try {
-    leaderboard = await getLeaderboard();
-  } catch (error) {
-    console.error('Global leaderboard loading failed', error);
-  }
-
-  return <article className="app-leaderboard-card" aria-label="Global XP leaderboard">
+  const loading = !entries && !failed;
+  return <article className="app-leaderboard-card" aria-label="Global XP leaderboard" aria-busy={loading}>
     <header>
       <div>
         <p>GLOBAL LEADERBOARD</p>
         <h2>Learning leaders.</h2>
       </div>
-      <span>LIVE XP</span>
+      <span role="status">{failed ? 'RETRYING…' : loading ? 'LOADING' : 'LIVE · 10s'}</span>
     </header>
-    {leaderboard.length ? <ol>
-      {leaderboard.map((learner, index) => {
-        const rank = index + 1;
-        const rankClass = rank <= 3 ? `rank-${rank}` : 'rank-standard';
-        const isCurrentUser = learner.user_id === currentUserId;
-        return <li key={learner.user_id} className={`leaderboard-entry ${rankClass}${isCurrentUser ? ' is-current-user' : ''}`}>
-          <span className="leaderboard-place">{rank}</span>
-          <span className="leaderboard-avatar">{initial(learner.name)}</span>
-          <div><strong>{learner.name}{isCurrentUser && <small>You</small>}</strong><span>Level {learner.level}</span></div>
-          <b>{learner.total_xp.toLocaleString()} <small>XP</small></b>
-        </li>;
-      })}
-    </ol> : <div className="app-leaderboard-empty">
-      <span>♛</span>
-      <div><strong>The leaderboard is ready.</strong><p>Earn XP from lessons, quizzes, and courses to take the first spot.</p></div>
-    </div>}
+    {loading ? <div className="leaderboard-loading-lines"><i /><i /><i /></div>
+      : entries?.length ? <ol>
+        {entries.map(({ rank, name, xp, level, isMe }) => (
+          <li key={rank} value={rank} className={`leaderboard-entry ${rank <= 3 ? 'rank-' + rank : 'rank-standard'}${isMe ? ' is-current-user' : ''}`}>
+            <span className="leaderboard-place">{rank}</span>
+            <span className="leaderboard-avatar" aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
+            <div><strong><span>{name}</span>{isMe && rank <= 6 && <small>You</small>}</strong><span>Level {level}</span></div>
+            <b>{xp.toLocaleString()} <small>XP</small></b>
+          </li>
+        ))}
+      </ol> : <div className="app-leaderboard-empty">
+        <span aria-hidden="true">♛</span>
+        {failed
+          ? <div><strong>Rankings are temporarily unavailable.</strong><p>We’ll retry automatically in a few seconds.</p></div>
+          : <div><strong>No XP recorded yet.</strong><p>Complete a lesson to take the first spot.</p></div>}
+      </div>}
   </article>;
 }
